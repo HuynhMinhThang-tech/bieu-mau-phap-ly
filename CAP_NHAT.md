@@ -1,3 +1,14 @@
+# Cập nhật: Màn bên trong bộ hồ sơ, tự đóng sau khi xuất, Excel mẫu xếp khối theo chiều dọc
+
+- **Bộ hồ sơ**: ở màn hình chính, mỗi bộ hồ sơ là một thẻ; bấm vào sẽ mở màn bên trong liệt kê các biểu mẫu của bộ
+  (có nút "Quay lại Hồ sơ biểu mẫu"). Trạng thái bộ đang mở giữ ở `App.tsx` (`openBundleId`).
+- **Xuất xong thì đóng**: sau khi xuất .docx/.zip thành công (nhập tay hoặc hàng loạt), màn nhập tự đóng và quay về màn hình chính
+  (`onFinished`). Nút "quay lại" thường vẫn trở về đúng chỗ đã vào (ví dụ màn bên trong bộ hồ sơ).
+- **Excel mẫu theo khối ("Ngắt khoảng")**: khi biểu mẫu có từ 2 khối trở lên, mỗi khối là một bảng riêng xếp từ trên xuống dưới
+  (tên khối, dòng tiêu đề, 10 dòng nhập). Cột A là "STT hồ sơ": hồ sơ số n = dòng số n của mọi khối. Ô "STT hồ sơ" là dấu nhận biết
+  đầu mỗi khối khi đọc lại tệp (`STT_HEADER` trong `server/batchEngine.ts`). Biểu mẫu chỉ có 1 khối giữ bố cục cũ
+  (một dòng tiêu đề, mỗi hồ sơ một dòng); tệp Excel kiểu cũ vẫn đọc được.
+
 # Cập nhật: Thẻ dài, mỗi vị trí thẻ là một thuộc tính, dùng chung ô nhập
 
 - **Thẻ dài**: giới hạn độ dài nội dung trong `{...}` / `[...]` tăng từ 120 lên 1500 ký tự (hằng số `PLACEHOLDER_MAX_LEN`

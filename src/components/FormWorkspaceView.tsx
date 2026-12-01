@@ -29,6 +29,8 @@ import { DocumentPreview } from './DocumentPreview.tsx';
 interface Props {
   templateId: string;
   onBack: () => void;
+  /** Gọi sau khi xuất file thành công: đóng màn nhập và quay về màn hình chính. */
+  onFinished?: () => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
@@ -38,7 +40,7 @@ interface ParsedBatchPayload {
   rows: Record<string, string>[];
 }
 
-export function FormWorkspaceView({ templateId, onBack, onNotify }: Props) {
+export function FormWorkspaceView({ templateId, onBack, onFinished, onNotify }: Props) {
   const [template, setTemplate] = useState<TemplateDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<'manual' | 'batch'>('manual');
@@ -115,6 +117,7 @@ export function FormWorkspaceView({ templateId, onBack, onNotify }: Props) {
         `${template?.name || 'bieu_mau'}.docx`
       );
       onNotify('success', 'Đã xuất tệp Word (.docx) thành công.');
+      (onFinished ?? onBack)();
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Xuất tệp thất bại.');
     } finally {
@@ -244,6 +247,7 @@ export function FormWorkspaceView({ templateId, onBack, onNotify }: Props) {
           ? 'Đã xuất tệp Word (.docx) thành công.'
           : `Đã xuất gói ${mappedBatchRows.length} tệp Word (.zip) thành công.`
       );
+      (onFinished ?? onBack)();
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Xuất hàng loạt thất bại.');
     } finally {

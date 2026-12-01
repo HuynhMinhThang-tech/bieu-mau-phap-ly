@@ -56,6 +56,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<NavTab>('forms');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
+  const [openBundleId, setOpenBundleId] = useState<string | null>(null);
   const [pendingUserCount, setPendingUserCount] = useState(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -118,6 +119,7 @@ export default function App() {
     setAuthToken(null);
     setUser(null);
     setSelectedTemplateId(null);
+    setOpenBundleId(null);
     setActiveTab('forms');
     void refreshBootstrapAndSession();
   };
@@ -125,6 +127,7 @@ export default function App() {
   const handleNavClick = (tab: NavTab) => {
     setActiveTab(tab);
     setSelectedTemplateId(null);
+    setOpenBundleId(null);
     setMobileMenuOpen(false);
   };
 
@@ -364,11 +367,18 @@ export default function App() {
               <FormWorkspaceView
                 templateId={selectedTemplateId}
                 onBack={() => setSelectedTemplateId(null)}
+                onFinished={() => {
+                  // Xuất xong: đóng màn nhập, quay về màn hình chính (kể cả khi mở từ trong một bộ hồ sơ).
+                  setSelectedTemplateId(null);
+                  setOpenBundleId(null);
+                }}
                 onNotify={notify}
               />
             ) : (
               <FormsLibraryView
                 onSelectTemplate={(id) => setSelectedTemplateId(id)}
+                openBundleId={openBundleId}
+                onOpenBundle={setOpenBundleId}
                 isAdmin={isAdmin}
                 onGoAdminTemplates={() => handleNavClick('admin-templates')}
               />
