@@ -8,7 +8,7 @@ import JSZip from 'jszip';
 import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
 import type { PreviewBlock, TemplateConfig, TemplateField, UserRole, UserStatus } from './shared/types.ts';
-import { resolveRowValues } from './shared/vn.ts';
+import { getInputFields, resolveRowValues } from './shared/vn.ts';
 import { buildCsvSample, buildExcelSample, parseUploadedBatchFile } from './server/batchEngine.ts';
 import { db } from './server/db.ts';
 import { fillDocxTemplate, scanDocxPlaceholders } from './server/docxEngine.ts';
@@ -140,15 +140,16 @@ function sanitizeFields(rawFields: unknown): TemplateField[] {
   const allowedTypes = new Set(['text', 'number', 'money', 'money_words', 'percent', 'date', 'tax_id', 'cccd']);
   const allowedTransforms = new Set(['none', 'upper', 'lower', 'title']);
 
-  return rawFields.map((item, idx) => {
+  const fields: TemplateField[] = rawFields.map((item, idx) => {
     const f = (item || {}) as Record<string, unknown>;
     const type = allowedTypes.has(String(f.type)) ? (String(f.type) as TemplateField['type']) : 'text';
     const textTransform = allowedTransforms.has(String(f.textTransform))
       ? (String(f.textTransform) as TemplateField['textTransform'])
       : 'none';
+    const seqNum = Number(f.seq);
     return {
       id: String(f.id || `f_${idx + 1}`).slice(0, 64),
-      token: String(f.token || '').slice(0, 140),
+      token: String(f.token || '').slice(0, 1600),
       key: String(f.key || `field_${idx + 1}`).slice(0, 100),
       label: String(f.label ?? '-').trim().slice(0, 120) || '-',
       type,
@@ -163,8 +164,45 @@ function sanitizeFields(rawFields: unknown): TemplateField[] {
       sectionBreak: idx === 0 ? true : Boolean(f.sectionBreak),
       sectionTitle: String(f.sectionTitle ?? '').slice(0, 100),
       occurrences: Number(f.occurrences) > 0 ? Number(f.occurrences) : 1,
+      seq: Number.isInteger(seqNum) && seqNum >= 0 && f.seq !== null && f.seq !== '' ? seqNum : undefined,
+      context: f.context ? String(f.context).slice(0, 120) : undefined,
+      sameAsId: f.sameAsId ? String(f.sameAsId).slice(0, 64) : null,
     };
   });
+
+  // Chuẩn hóa liên kết "dùng chung dữ liệu": chỉ trỏ tới thuộc tính gốc có thật, không tự trỏ, không vòng lặp.
+  const byId = new Map(fields.map((f) => [f.id, f] as const));
+  const rootOf = (startId: string): string | null => {
+    let cur = byId.get(startId);
+    const seen = new Set<string>();
+    while (cur && cur.sameAsId) {
+      if (seen.has(cur.id)) return null;
+      seen.add(cur.id);
+      cur = byId.get(cur.sameAsId);
+    }
+    return cur ? cur.id : null;
+  };
+  const rootIds = new Map<string, string | null>();
+  for (const f of fields) {
+    rootIds.set(f.id, f.sameAsId ? rootOf(f.id) : f.id);
+  }
+  for (const f of fields) {
+    if (!f.sameAsId) continue;
+    const root = rootIds.get(f.id) ?? null;
+    if (!root || root === f.id) {
+      f.sameAsId = null;
+    } else {
+      f.sameAsId = root;
+      f.label = byId.get(root)?.label ?? f.label;
+    }
+  }
+  for (const f of fields) {
+    if (f.linkedMoneyFieldId) {
+      const root = rootIds.get(f.linkedMoneyFieldId);
+      f.linkedMoneyFieldId = root ? root : null;
+    }
+  }
+  return fields;
 }
 
 function safeDownloadName(name: string, ext: string): string {
@@ -553,7 +591,7 @@ async function startServer(): Promise<void> {
         let fieldCount = 0;
         try {
           const cfg = JSON.parse(t.config_json) as TemplateConfig;
-          fieldCount = cfg.fields?.length ?? 0;
+          fieldCount = getInputFields(cfg.fields ?? []).length;
         } catch {
           fieldCount = 0;
         }
@@ -701,7 +739,7 @@ async function startServer(): Promise<void> {
       description: row.description,
       filename: row.filename,
       active: Boolean(row.active),
-      fieldCount: config.fields?.length ?? 0,
+      fieldCount: getInputFields(config.fields ?? []).length,
       runCount: 0,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -866,7 +904,7 @@ async function startServer(): Promise<void> {
         let fieldCount = 0;
         try {
           const cfg = JSON.parse(t.config_json) as TemplateConfig;
-          fieldCount = cfg.fields?.length ?? 0;
+          fieldCount = getInputFields(cfg.fields ?? []).length;
         } catch {
           fieldCount = 0;
         }
@@ -914,7 +952,7 @@ async function startServer(): Promise<void> {
       description: row.description,
       filename: row.filename,
       active: Boolean(row.active),
-      fieldCount: config.fields?.length ?? 0,
+      fieldCount: getInputFields(config.fields ?? []).length,
       runCount: 0,
       createdAt: row.created_at,
       updatedAt: row.updated_at,

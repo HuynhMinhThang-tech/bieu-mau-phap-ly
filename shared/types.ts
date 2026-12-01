@@ -30,6 +30,12 @@ export interface TemplateField {
   sectionBreak?: boolean;
   sectionTitle?: string;
   occurrences: number;
+  /** Thứ tự xuất hiện của thẻ này trong tệp Word (0, 1, 2...). Có = mỗi vị trí thẻ là một thuộc tính riêng. */
+  seq?: number;
+  /** Đoạn chữ đứng ngay trước thẻ trong văn bản, giúp admin phân biệt các thẻ giống hệt nhau. */
+  context?: string;
+  /** Có giá trị = thuộc tính này dùng chung dữ liệu với thuộc tính gốc có id này (người dùng chỉ nhập một lần). */
+  sameAsId?: string | null;
 }
 
 export type PreviewBlock =

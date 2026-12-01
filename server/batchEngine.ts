@@ -1,35 +1,26 @@
 import ExcelJS from 'exceljs';
 import Papa from 'papaparse';
 import type { TemplateField } from '../shared/types.ts';
-import { FIELD_TYPE_LABELS, getFieldDisplayName } from '../shared/vn.ts';
+import { FIELD_TYPE_LABELS, getFieldDisplayName, getRootFieldId, groupInputSections } from '../shared/vn.ts';
 
-function groupFieldsIntoSections(fields: TemplateField[]): Array<{ title: string; fields: TemplateField[] }> {
-  const sections: Array<{ title: string; fields: TemplateField[] }> = [];
-  let current: { title: string; fields: TemplateField[] } | null = null;
-
-  fields.forEach((f, idx) => {
-    if (idx === 0 || f.sectionBreak) {
-      current = {
-        title: (f.sectionTitle || '').trim() || `Phần ${sections.length + 1}`,
-        fields: [f],
-      };
-      sections.push(current);
-    } else if (current) {
-      current.fields.push(f);
-    }
-  });
-
-  return sections;
-}
-
-export async function buildExcelSample(templateName: string, fields: TemplateField[]): Promise<Buffer> {
+export async function buildExcelSample(templateName: string, allFields: TemplateField[]): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Biểu Mẫu Pháp Lý';
   workbook.created = new Date();
 
   const dataSheet = workbook.addWorksheet('Du lieu');
-  const sections = groupFieldsIntoSections(fields);
+  // Mỗi cột = một ô nhập của người dùng (các vị trí dùng chung dữ liệu chỉ có một cột).
+  const sections = groupInputSections(allFields);
+  const fields = sections.flatMap((sec) => sec.fields);
+  const sectionStartIds = new Set(sections.map((sec) => sec.fields[0]?.id));
   const hasMultipleSections = sections.length > 1;
+  const sharedCount = new Map<string, number>();
+  for (const f of allFields) {
+    if (f.sameAsId) {
+      const root = getRootFieldId(allFields, f.id);
+      sharedCount.set(root, (sharedCount.get(root) ?? 0) + 1);
+    }
+  }
 
   const sectionColors = ['FFF3E6DE', 'FFE9F0EC', 'FFECEBF5', 'FFF5EFE2'];
   let headerRowIdx = 1;
@@ -85,7 +76,7 @@ export async function buildExcelSample(templateName: string, fields: TemplateFie
     cell.border = {
       top: { style: 'thin', color: { argb: 'FFD5CFC4' } },
       bottom: { style: 'medium', color: { argb: 'FFC45A38' } },
-      left: field.sectionBreak && hasMultipleSections ? { style: 'medium', color: { argb: 'FFC45A38' } } : { style: 'thin', color: { argb: 'FFD5CFC4' } },
+      left: sectionStartIds.has(field.id) && hasMultipleSections ? { style: 'medium', color: { argb: 'FFC45A38' } } : { style: 'thin', color: { argb: 'FFD5CFC4' } },
       right: { style: 'thin', color: { argb: 'FFD5CFC4' } },
     };
 
@@ -113,31 +104,31 @@ export async function buildExcelSample(templateName: string, fields: TemplateFie
   const gHeader = guideSheet.addRow(['Thuộc khối', 'Tên cột (Ánh xạ)', 'Thẻ gốc trong Word', 'Kiểu dữ liệu', 'Bắt buộc', 'Ghi chú / Ví dụ']);
   gHeader.font = { bold: true };
 
-  let activeSection = sections[0]?.title || 'Thông tin chung';
-  fields.forEach((f, idx) => {
-    if (idx === 0 || f.sectionBreak) {
-      activeSection = (f.sectionTitle || '').trim() || activeSection;
-    }
-    const rules: string[] = [];
-    if (f.type === 'money') rules.push('Chỉ nhập chữ số (VD: 25000000000)');
-    if (f.type === 'money_words') rules.push('Có thể để trống nếu đã liên kết tự động đọc từ cột tiền');
-    if (f.type === 'percent') rules.push('Từ 0 đến 100');
-    if (f.type === 'date') rules.push('Định dạng dd/mm/yyyy (VD: 28/11/2026)');
-    if (f.type === 'cccd') rules.push('9 hoặc 12 chữ số (giữ số 0 ở đầu)');
-    if (f.type === 'tax_id') rules.push('10 số hoặc 10 số-3 số');
-    if (f.min != null) rules.push(`Tối thiểu: ${f.min}`);
-    if (f.max != null) rules.push(`Tối đa: ${f.max}`);
-    if (f.integerOnly) rules.push('Số nguyên');
-    if (f.example) rules.push(`VD: ${f.example}`);
+  sections.forEach((sec) => {
+    sec.fields.forEach((f) => {
+      const rules: string[] = [];
+      if (f.type === 'money') rules.push('Chỉ nhập chữ số (VD: 25000000000)');
+      if (f.type === 'money_words') rules.push('Có thể để trống nếu đã liên kết tự động đọc từ cột tiền');
+      if (f.type === 'percent') rules.push('Từ 0 đến 100');
+      if (f.type === 'date') rules.push('Định dạng dd/mm/yyyy (VD: 28/11/2026)');
+      if (f.type === 'cccd') rules.push('9 hoặc 12 chữ số (giữ số 0 ở đầu)');
+      if (f.type === 'tax_id') rules.push('10 số hoặc 10 số-3 số');
+      if (f.min != null) rules.push(`Tối thiểu: ${f.min}`);
+      if (f.max != null) rules.push(`Tối đa: ${f.max}`);
+      if (f.integerOnly) rules.push('Số nguyên');
+      if (f.example) rules.push(`VD: ${f.example}`);
+      const shared = sharedCount.get(f.id) ?? 0;
+      if (shared > 0) rules.push(`Điền vào cả ${shared + 1} vị trí trong văn bản`);
 
-    guideSheet.addRow([
-      activeSection,
-      getFieldDisplayName(f),
-      f.token,
-      FIELD_TYPE_LABELS[f.type],
-      f.required ? 'Bắt buộc' : 'Tùy chọn',
-      rules.join(' · ') || '—',
-    ]);
+      guideSheet.addRow([
+        sec.title,
+        getFieldDisplayName(f),
+        f.token,
+        FIELD_TYPE_LABELS[f.type],
+        f.required ? 'Bắt buộc' : 'Tùy chọn',
+        rules.join(' · ') || '—',
+      ]);
+    });
   });
 
   guideSheet.columns.forEach((c) => {
@@ -148,7 +139,8 @@ export async function buildExcelSample(templateName: string, fields: TemplateFie
   return Buffer.from(out);
 }
 
-export function buildCsvSample(fields: TemplateField[]): Buffer {
+export function buildCsvSample(allFields: TemplateField[]): Buffer {
+  const fields = groupInputSections(allFields).flatMap((sec) => sec.fields);
   const headers = fields.map((f) => getFieldDisplayName(f));
   const exampleRow = fields.map((f) => {
     if (f.example) return f.example;

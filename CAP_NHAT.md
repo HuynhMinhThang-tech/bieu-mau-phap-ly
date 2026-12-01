@@ -1,3 +1,17 @@
+# Cập nhật: Thẻ dài, mỗi vị trí thẻ là một thuộc tính, dùng chung ô nhập
+
+- **Thẻ dài**: giới hạn độ dài nội dung trong `{...}` / `[...]` tăng từ 120 lên 1500 ký tự (hằng số `PLACEHOLDER_MAX_LEN`
+  trong `shared/vn.ts`), nên cả đoạn dài như mục 3.1, 3.2 của giấy ủy quyền nay được nhận diện.
+- **Mỗi cặp ngoặc là một thuộc tính riêng**: không còn tự gộp các thẻ giống hệt nhau. Mỗi vị trí có `seq` (thứ tự trong tệp Word)
+  và `context` (đoạn chữ đứng trước thẻ, hiện ở cột "Thuộc tính" để phân biệt). Mặc định tên gọi ánh xạ của mọi vị trí là `-`.
+- **Dùng chung ô nhập**: ở cột "Tên gọi ánh xạ", ô vừa nhập tay vừa chọn từ danh sách các tên đã đặt. Gõ/chọn đúng tên đã có
+  ⇒ vị trí đó dùng chung dữ liệu (`sameAsId`), người dùng chỉ nhập một lần; tên khác ⇒ thuộc tính riêng như cũ.
+  Vị trí dùng chung có thể chọn "Định dạng chữ" riêng (ví dụ cùng tên công ty nhưng một chỗ IN HOA) và nút "Bỏ dùng chung".
+- Người dùng: chỉ thấy một ô nhập cho mỗi nhóm dùng chung; xem trước tô nổi mọi vị trí của ô đang chọn;
+  Excel/CSV mẫu có đúng một cột cho mỗi ô nhập.
+- Biểu mẫu đã lưu từ phiên bản trước (không có `seq`) vẫn xuất bình thường theo cách cũ; muốn tách từng vị trí thì tải lại tệp .docx
+  và lưu thành biểu mẫu mới.
+
 # Cập nhật: Bộ hồ sơ, Ngắt khoảng, Xem trước nhiều trang
 
 ## 1. Bộ hồ sơ (bộ tài liệu)

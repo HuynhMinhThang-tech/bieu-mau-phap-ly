@@ -16,6 +16,8 @@ import {
   FIELD_TYPE_LABELS,
   formatMoneyDots,
   getFieldDisplayName,
+  getInputFields,
+  groupInputSections,
   maskDateInput,
   numberToVietnameseWords,
   resolveRowValues,
@@ -34,23 +36,6 @@ interface ParsedBatchPayload {
   headers: string[];
   sections: string[];
   rows: Record<string, string>[];
-}
-
-function groupFieldsBySections(fields: TemplateField[]) {
-  const sections: Array<{ title: string; fields: TemplateField[] }> = [];
-  let current: { title: string; fields: TemplateField[] } | null = null;
-  fields.forEach((f, idx) => {
-    if (idx === 0 || f.sectionBreak) {
-      current = {
-        title: (f.sectionTitle || '').trim() || `Phần ${sections.length + 1}`,
-        fields: [f],
-      };
-      sections.push(current);
-    } else if (current) {
-      current.fields.push(f);
-    }
-  });
-  return sections;
 }
 
 export function FormWorkspaceView({ templateId, onBack, onNotify }: Props) {
@@ -92,11 +77,13 @@ export function FormWorkspaceView({ templateId, onBack, onNotify }: Props) {
     };
   }, [templateId, onNotify]);
 
-  const fields = template?.config.fields || [];
+  // allFields: mọi vị trí thẻ trong văn bản. fields: chỉ các ô người dùng cần nhập (vị trí dùng chung chỉ nhập một lần).
+  const allFields = useMemo(() => template?.config.fields || [], [template]);
+  const fields = useMemo(() => getInputFields(allFields), [allFields]);
   const previewBlocks = template?.config.previewBlocks || [];
-  const sections = useMemo(() => groupFieldsBySections(fields), [fields]);
+  const sections = useMemo(() => groupInputSections(allFields), [allFields]);
 
-  const manualResolution = useMemo(() => resolveRowValues(fields, manualValues), [fields, manualValues]);
+  const manualResolution = useMemo(() => resolveRowValues(allFields, manualValues), [allFields, manualValues]);
 
   // Compute linked money words automatically in manual mode for display
   const getEffectiveFieldDisplayValue = (f: TemplateField): string => {
@@ -139,38 +126,33 @@ export function FormWorkspaceView({ templateId, onBack, onNotify }: Props) {
   const autoMapColumns = (parsed: ParsedBatchPayload, tplFields: TemplateField[]) => {
     const map: Record<string, string> = {};
     const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
-
-    let currentSection = '';
     const usedCols = new Set<number>();
 
-    tplFields.forEach((f, idx) => {
-      if (idx === 0 || f.sectionBreak) {
-        currentSection = (f.sectionTitle || '').trim();
-      }
-      const targetLabel = normalize(getFieldDisplayName(f));
-      const targetSec = normalize(currentSection);
+    groupInputSections(tplFields).forEach((section) => {
+      const targetSec = normalize(section.title);
+      section.fields.forEach((f) => {
+        const targetLabel = normalize(getFieldDisplayName(f));
 
-      // Prefer exact section + label match first
-      let foundIdx = parsed.headers.findIndex(
-        (h, cIdx) =>
-          !usedCols.has(cIdx) &&
-          normalize(h) === targetLabel &&
-          (!parsed.sections[cIdx] || normalize(parsed.sections[cIdx]) === targetSec)
-      );
-
-      // Fallback: label match only
-      if (foundIdx < 0) {
-        foundIdx = parsed.headers.findIndex(
-          (h, cIdx) => !usedCols.has(cIdx) && normalize(h) === targetLabel
+        // Prefer exact section + label match first
+        let foundIdx = parsed.headers.findIndex(
+          (h, cIdx) =>
+            !usedCols.has(cIdx) &&
+            normalize(h) === targetLabel &&
+            (!parsed.sections[cIdx] || normalize(parsed.sections[cIdx]) === targetSec)
         );
-      }
 
-      if (foundIdx >= 0) {
-        usedCols.add(foundIdx);
-        map[f.id] = `col_${foundIdx}`;
-      } else {
-        map[f.id] = '';
-      }
+        // Fallback: label match only
+        if (foundIdx < 0) {
+          foundIdx = parsed.headers.findIndex((h, cIdx) => !usedCols.has(cIdx) && normalize(h) === targetLabel);
+        }
+
+        if (foundIdx >= 0) {
+          usedCols.add(foundIdx);
+          map[f.id] = `col_${foundIdx}`;
+        } else {
+          map[f.id] = '';
+        }
+      });
     });
 
     return map;
@@ -190,7 +172,7 @@ export function FormWorkspaceView({ templateId, onBack, onNotify }: Props) {
         body: fd,
       });
       setBatchData(parsed);
-      setColMapping(autoMapColumns(parsed, fields));
+      setColMapping(autoMapColumns(parsed, allFields));
       onNotify('success', `Đã đọc ${parsed.rows.length} dòng dữ liệu từ tệp.`);
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Không đọc được tệp Excel/CSV.');
@@ -207,7 +189,7 @@ export function FormWorkspaceView({ templateId, onBack, onNotify }: Props) {
         const colKey = colMapping[f.id];
         rowObj[f.id] = colKey ? rawRow[colKey] || '' : '';
       });
-      const res = resolveRowValues(fields, rowObj);
+      const res = resolveRowValues(allFields, rowObj);
       return {
         raw: rowObj,
         resolved: res.resolved,
@@ -215,7 +197,7 @@ export function FormWorkspaceView({ templateId, onBack, onNotify }: Props) {
         hasError: Object.keys(res.errors).length > 0,
       };
     });
-  }, [batchData, fields, colMapping]);
+  }, [batchData, fields, allFields, colMapping]);
 
   const errorRowCount = mappedBatchRows.filter((r) => r.hasError).length;
 
@@ -573,7 +555,7 @@ export function FormWorkspaceView({ templateId, onBack, onNotify }: Props) {
           <div className="hidden lg:block lg:col-span-5 sticky top-20">
             <DocumentPreview
               blocks={previewBlocks}
-              fields={fields}
+              fields={allFields}
               values={manualValues}
               title="Xem trước trực tiếp"
               activeFieldId={activeFieldId}
@@ -864,7 +846,7 @@ export function FormWorkspaceView({ templateId, onBack, onNotify }: Props) {
             <div className="p-3 overflow-y-auto">
               <DocumentPreview
                 blocks={previewBlocks}
-                fields={fields}
+                fields={allFields}
                 values={manualValues}
                 activeFieldId={activeFieldId}
               />
@@ -892,7 +874,7 @@ export function FormWorkspaceView({ templateId, onBack, onNotify }: Props) {
             <div className="p-4 overflow-y-auto">
               <DocumentPreview
                 blocks={previewBlocks}
-                fields={fields}
+                fields={allFields}
                 values={mappedBatchRows[previewBatchRowIdx].raw}
               />
             </div>

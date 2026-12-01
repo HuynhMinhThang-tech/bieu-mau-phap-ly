@@ -1,5 +1,24 @@
 import type { FieldDataType, FieldValidationResult, TemplateField, TextTransform } from './types.ts';
 
+/** Độ dài tối đa của nội dung bên trong một thẻ {...} hoặc [...] (đủ cho cả một câu/đoạn dài). */
+export const PLACEHOLDER_MAX_LEN = 1500;
+
+/** Dấu đánh số vị trí thẻ chèn vào văn bản xem trước: \u0001<số>\u0002 đứng ngay trước thẻ. */
+export const SEQ_MARK_START = '\u0001';
+export const SEQ_MARK_END = '\u0002';
+
+/**
+ * Regex nhận diện thẻ. Nhóm 1 = số thứ tự vị trí (nếu có dấu đánh số), nhóm 2 = toàn bộ thẻ {…} hoặc […].
+ * Tạo mới ở mỗi lần gọi để tránh lỗi lastIndex dùng chung.
+ */
+export function createPlaceholderRegex(): RegExp {
+  const n = PLACEHOLDER_MAX_LEN;
+  return new RegExp(
+    `(?:${SEQ_MARK_START}(\\d+)${SEQ_MARK_END})?(\\{[^{}\\r\\n\\t]{1,${n}}\\}|\\[[^\\[\\]\\r\\n\\t]{1,${n}}\\])`,
+    'g'
+  );
+}
+
 const DIGITS = ['không', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín'];
 const SCALES = ['', 'nghìn', 'triệu', 'tỷ', 'nghìn tỷ', 'triệu tỷ'];
 
@@ -329,6 +348,66 @@ export function getFieldDisplayName(field: TemplateField): string {
   return label;
 }
 
+/** Id của thuộc tính gốc mà thuộc tính này dùng chung dữ liệu (trả về chính id nếu nó là thuộc tính gốc). */
+export function getRootFieldId(fields: TemplateField[], fieldId: string): string {
+  const byId = new Map(fields.map((f) => [f.id, f] as const));
+  let current = byId.get(fieldId);
+  let guard = 0;
+  while (current?.sameAsId && byId.has(current.sameAsId) && guard < 10) {
+    current = byId.get(current.sameAsId);
+    guard += 1;
+  }
+  return current?.id ?? fieldId;
+}
+
+/** Các thuộc tính cần người dùng nhập (bỏ những vị trí dùng chung dữ liệu với một thuộc tính khác). */
+export function getInputFields(fields: TemplateField[]): TemplateField[] {
+  return fields.filter((f) => !f.sameAsId);
+}
+
+/** Chia các thuộc tính cần nhập thành khối (theo "Ngắt khoảng"); bỏ khối không còn ô nhập nào. */
+export function groupInputSections(fields: TemplateField[]): Array<{ title: string; fields: TemplateField[] }> {
+  const sections: Array<{ title: string; fields: TemplateField[] }> = [];
+  let current: { title: string; fields: TemplateField[] } | null = null;
+  fields.forEach((f, idx) => {
+    if (idx === 0 || f.sectionBreak) {
+      current = { title: (f.sectionTitle || '').trim(), fields: [] };
+      sections.push(current);
+    }
+    if (!f.sameAsId && current) current.fields.push(f);
+  });
+  const nonEmpty = sections.filter((sec) => sec.fields.length > 0);
+  nonEmpty.forEach((sec, i) => {
+    if (!sec.title) sec.title = `Phần ${i + 1}`;
+  });
+  return nonEmpty;
+}
+
+/**
+ * Đặt tên gọi ánh xạ cho một vị trí thẻ. Gõ/chọn đúng tên của một thuộc tính đã có ⇒ vị trí này dùng chung
+ * dữ liệu với thuộc tính đó (người dùng chỉ nhập một lần). Tên khác ⇒ thuộc tính riêng.
+ * Các vị trí đang dùng chung với thuộc tính này đi theo nó (đổi tên, hoặc chuyển sang thuộc tính khác).
+ */
+export function applyLabelChange(fields: TemplateField[], id: string, typed: string): TemplateField[] {
+  const self = fields.find((f) => f.id === id);
+  if (!self) return fields;
+  const norm = typed.trim().toLowerCase();
+  const match = norm
+    ? fields.find((f) => f.id !== id && !f.sameAsId && f.label.trim() !== '-' && f.label.trim().toLowerCase() === norm)
+    : undefined;
+  const ownLabel = typed === '' ? '-' : typed;
+
+  return fields.map((f) => {
+    if (f.id === id) {
+      return match ? { ...f, sameAsId: match.id, label: match.label } : { ...f, sameAsId: null, label: ownLabel };
+    }
+    if (f.sameAsId === id) {
+      return match ? { ...f, sameAsId: match.id, label: match.label } : { ...f, label: ownLabel };
+    }
+    return f;
+  });
+}
+
 export function resolveRowValues(
   fields: TemplateField[],
   rawRow: Record<string, string>
@@ -336,20 +415,36 @@ export function resolveRowValues(
   const resolved: Record<string, string> = {};
   const errors: Record<string, string> = {};
 
-  // First pass: non-money_words fields
+  // Vị trí dùng chung dữ liệu: lấy giá trị nhập của thuộc tính gốc (để tính tiền bằng chữ, v.v. vẫn đúng).
+  const rawWithLinks: Record<string, string> = { ...rawRow };
   for (const field of fields) {
+    if (field.sameAsId) {
+      rawWithLinks[field.id] = rawRow[getRootFieldId(fields, field.id)] ?? '';
+    }
+  }
+  const roots = fields.filter((f) => !f.sameAsId);
+
+  // First pass: non-money_words fields
+  for (const field of roots) {
     if (field.type === 'money_words') continue;
-    const res = validateAndFormatField(field, rawRow[field.id], rawRow);
+    const res = validateAndFormatField(field, rawWithLinks[field.id], rawWithLinks);
     resolved[field.id] = res.formatted;
     if (!res.valid && res.error) errors[field.id] = res.error;
   }
 
   // Second pass: money_words fields (can read resolved/raw linked money field)
-  for (const field of fields) {
+  for (const field of roots) {
     if (field.type !== 'money_words') continue;
-    const res = validateAndFormatField(field, rawRow[field.id], rawRow);
+    const res = validateAndFormatField(field, rawWithLinks[field.id], rawWithLinks);
     resolved[field.id] = res.formatted;
     if (!res.valid && res.error) errors[field.id] = res.error;
+  }
+
+  // Third pass: các vị trí dùng chung lấy kết quả của thuộc tính gốc (có thể đổi kiểu chữ riêng cho từng vị trí).
+  for (const field of fields) {
+    if (!field.sameAsId) continue;
+    const base = resolved[getRootFieldId(fields, field.id)] ?? '';
+    resolved[field.id] = applyTextTransform(base, field.textTransform);
   }
 
   return { resolved, errors };

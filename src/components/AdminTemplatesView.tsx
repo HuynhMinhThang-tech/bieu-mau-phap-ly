@@ -7,6 +7,7 @@ import {
   EyeOff,
   FileCode2,
   Layers,
+  Link2,
   Pencil,
   Plus,
   Scissors,
@@ -25,7 +26,7 @@ import type {
   TemplateSummary,
   TextTransform,
 } from '../../shared/types.ts';
-import { FIELD_TYPE_LABELS } from '../../shared/vn.ts';
+import { FIELD_TYPE_LABELS, applyLabelChange } from '../../shared/vn.ts';
 import { apiFetch, downloadFileFromApi } from '../lib/api.ts';
 import { DocumentPreview } from './DocumentPreview.tsx';
 
@@ -184,6 +185,14 @@ export function AdminTemplatesView({ onNotify }: Props) {
     setFields((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
   };
 
+  const changeLabel = (id: string, typed: string) => {
+    setFields((prev) => applyLabelChange(prev, id, typed));
+  };
+
+  const unlinkField = (id: string) => {
+    setFields((prev) => prev.map((f) => (f.id === id ? { ...f, sameAsId: null, label: '-' } : f)));
+  };
+
   const toggleSectionBreak = (idx: number) => {
     if (idx === 0) return;
     setFields((prev) =>
@@ -199,10 +208,23 @@ export function AdminTemplatesView({ onNotify }: Props) {
     );
   };
 
-  const moneyFields = useMemo(() => fields.filter((f) => f.type === 'money'), [fields]);
+  const moneyFields = useMemo(() => fields.filter((f) => f.type === 'money' && !f.sameAsId), [fields]);
+
+  // Các tên gọi đã đặt (của thuộc tính gốc) để chọn lại ở những vị trí lặp.
+  const labelOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const f of fields) {
+      const label = f.label.trim();
+      if (f.sameAsId || !label || label === '-' || seen.has(label.toLowerCase())) continue;
+      seen.add(label.toLowerCase());
+      out.push(label);
+    }
+    return out;
+  }, [fields]);
 
   const unmappedCount = useMemo(
-    () => fields.filter((f) => !f.label.trim() || f.label.trim() === '-').length,
+    () => fields.filter((f) => !f.sameAsId && (!f.label.trim() || f.label.trim() === '-')).length,
     [fields]
   );
 
@@ -572,6 +594,11 @@ export function AdminTemplatesView({ onNotify }: Props) {
             </div>
 
             <div className="overflow-x-auto">
+              <datalist id="admin-label-options">
+                {labelOptions.map((label) => (
+                  <option key={label} value={label} />
+                ))}
+              </datalist>
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="bg-[#F7F5EE] dark:bg-[#24211E] border-b border-[#EAE6DC] dark:border-[#2E2B27] text-xs font-semibold text-[#5E5650] dark:text-[#B8B0A6]">
@@ -595,6 +622,10 @@ export function AdminTemplatesView({ onNotify }: Props) {
                         isSectionStart={Boolean(isSectionStart)}
                         showExtra={showExtra}
                         moneyFields={moneyFields}
+                        rootField={field.sameAsId ? fields.find((f) => f.id === field.sameAsId) : undefined}
+                        sharedCount={fields.filter((f) => f.sameAsId === field.id).length}
+                        onChangeLabel={(value) => changeLabel(field.id, value)}
+                        onUnlink={() => unlinkField(field.id)}
                         onToggleExtra={() =>
                           setExpandedConstraintId(showExtra ? null : field.id)
                         }
@@ -1068,6 +1099,12 @@ interface RowProps {
   isSectionStart: boolean;
   showExtra: boolean;
   moneyFields: TemplateField[];
+  /** Thuộc tính gốc mà vị trí này dùng chung dữ liệu (nếu có). */
+  rootField?: TemplateField;
+  /** Số vị trí khác đang dùng chung dữ liệu với thuộc tính này. */
+  sharedCount: number;
+  onChangeLabel: (value: string) => void;
+  onUnlink: () => void;
   onToggleExtra: () => void;
   onUpdate: (patch: Partial<TemplateField>) => void;
   onToggleBreak: () => void;
@@ -1079,11 +1116,16 @@ function FragmentRow({
   isSectionStart,
   showExtra,
   moneyFields,
+  rootField,
+  sharedCount,
+  onChangeLabel,
+  onUnlink,
   onToggleExtra,
   onUpdate,
   onToggleBreak,
 }: RowProps) {
-  const isUnmapped = !field.label.trim() || field.label.trim() === '-';
+  const isLinked = Boolean(field.sameAsId);
+  const isUnmapped = !isLinked && (!field.label.trim() || field.label.trim() === '-');
 
   return (
     <>
@@ -1122,28 +1164,54 @@ function FragmentRow({
         <td className="py-3 px-4 align-top">
           <input
             type="text"
-            value={field.label}
-            onChange={(e) => onUpdate({ label: e.target.value })}
+            list="admin-label-options"
+            value={field.label.trim() === '-' ? '' : field.label}
+            onChange={(e) => onChangeLabel(e.target.value)}
             placeholder="-"
             className={`w-full px-3 py-1.5 rounded-lg border text-sm focus:outline-none ${
               isUnmapped
                 ? 'border-amber-400/80 bg-amber-50/40 dark:bg-amber-950/20 focus:border-[#C45A38]'
-                : 'border-[#E6E2D8] dark:border-[#2E2B27] bg-[#FAF9F5] dark:bg-[#161514] focus:border-[#C45A38]'
+                : isLinked
+                  ? 'border-[#C45A38]/50 bg-[#F3E6DE]/50 dark:bg-[#33211B]/50 focus:border-[#C45A38]'
+                  : 'border-[#E6E2D8] dark:border-[#2E2B27] bg-[#FAF9F5] dark:bg-[#161514] focus:border-[#C45A38]'
             }`}
           />
+          {isLinked && (
+            <div className="mt-1 inline-flex items-center gap-1 text-[11px] text-[#C45A38]">
+              <Link2 className="w-3 h-3" />
+              <span>Dùng chung 1 ô nhập</span>
+            </div>
+          )}
+          {!isLinked && sharedCount > 0 && (
+            <div className="mt-1 inline-flex items-center gap-1 text-[11px] text-[#C45A38] tabular-nums">
+              <Link2 className="w-3 h-3" />
+              <span>Dùng chung cho {sharedCount + 1} vị trí</span>
+            </div>
+          )}
         </td>
 
         <td className="py-3 px-4 align-top">
-          <div className="font-mono text-xs bg-[#F4F1EA] dark:bg-[#262320] px-2.5 py-1.5 rounded-lg inline-block break-all">
+          <div className="font-mono text-xs bg-[#F4F1EA] dark:bg-[#262320] px-2.5 py-1.5 rounded-lg inline-block break-all max-w-[420px] max-h-24 overflow-y-auto">
             {field.token}
           </div>
-          {field.occurrences > 1 && (
+          {field.context && (
+            <div className="mt-1 text-[11px] text-[#6E665F] dark:text-[#A0988F] break-words">
+              Vị trí: {field.context}
+            </div>
+          )}
+          {field.occurrences > 1 && !field.seq && field.seq !== 0 && (
             <div className="mt-1 text-[11px] text-[#6E665F] dark:text-[#A0988F] tabular-nums">
               Lặp {field.occurrences} vị trí
             </div>
           )}
         </td>
 
+        {isLinked ? (
+          <td className="py-3 px-4 align-top text-xs text-[#6E665F] dark:text-[#A0988F]">
+            Theo <span className="font-medium text-[#231F1D] dark:text-[#F2EFE9]">“{rootField?.label || field.label}”</span>
+            {rootField && <div className="mt-0.5">{FIELD_TYPE_LABELS[rootField.type]}</div>}
+          </td>
+        ) : (
         <td className="py-3 px-4 align-top">
           <select
             value={field.type}
@@ -1157,7 +1225,36 @@ function FragmentRow({
             ))}
           </select>
         </td>
+        )}
 
+        {isLinked ? (
+          <td className="py-3 px-4 align-top">
+            <div className="flex flex-wrap items-center gap-3">
+              {(rootField?.type === 'text' || rootField?.type === 'money_words') && (
+                <label className="inline-flex items-center gap-1.5 text-xs">
+                  <span className="text-[#6E665F]">Định dạng chữ</span>
+                  <select
+                    value={field.textTransform || 'none'}
+                    onChange={(e) => onUpdate({ textTransform: e.target.value as TextTransform })}
+                    className="px-2 py-1 rounded border border-[#E6E2D8] dark:border-[#2E2B27] bg-white dark:bg-[#1E1C1A]"
+                  >
+                    <option value="none">Giữ nguyên</option>
+                    <option value="upper">VIẾT HOA TOÀN BỘ</option>
+                    <option value="lower">viết thường toàn bộ</option>
+                    <option value="title">Viết Hoa Chữ Cái Đầu</option>
+                  </select>
+                </label>
+              )}
+              <button
+                type="button"
+                onClick={onUnlink}
+                className="text-xs font-medium text-[#C45A38] hover:underline"
+              >
+                Bỏ dùng chung
+              </button>
+            </div>
+          </td>
+        ) : (
         <td className="py-3 px-4 align-top">
           <div className="flex flex-wrap items-center gap-3">
             <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
@@ -1287,6 +1384,7 @@ function FragmentRow({
             </div>
           )}
         </td>
+        )}
 
         <td className="py-3 px-4 align-top text-right">
           {idx > 0 && !field.sectionBreak && (

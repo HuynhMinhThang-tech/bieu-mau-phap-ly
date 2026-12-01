@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { PreviewBlock, TemplateField } from '../../shared/types.ts';
-import { getFieldDisplayName, resolveRowValues } from '../../shared/vn.ts';
+import { createPlaceholderRegex, getFieldDisplayName, getRootFieldId, resolveRowValues } from '../../shared/vn.ts';
 
 interface Props {
   blocks: PreviewBlock[];
@@ -10,8 +10,6 @@ interface Props {
   /** Trường đang được chọn ở form nhập: văn bản sẽ cuộn tới và tô nổi vị trí của trường này. */
   activeFieldId?: string | null;
 }
-
-const TOKEN_SPLIT_RE = /(\{[^{}\r\n\t]{1,120}\}|\[[^\[\]\r\n\t]{1,120}\])/g;
 
 /** Ước lượng sức chứa một trang (số ký tự); ngắt trang thật trong .docx luôn được ưu tiên. */
 const CHARS_PER_PAGE = 2400;
@@ -53,24 +51,45 @@ export function DocumentPreview({ blocks, fields, values, title, activeFieldId }
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [pageNo, setPageNo] = useState(1);
 
-  const fieldByToken = useMemo(() => {
-    const map = new Map<string, TemplateField>();
+  // Biểu mẫu mới: mỗi thẻ có số thứ tự vị trí (seq) nên nhận đúng từng vị trí. Biểu mẫu cũ: nhận theo nội dung thẻ.
+  const { fieldBySeq, fieldByToken } = useMemo(() => {
+    const bySeq = new Map<number, TemplateField>();
+    const byToken = new Map<string, TemplateField>();
     for (const f of fields) {
-      map.set(f.token, f);
+      if (typeof f.seq === 'number') bySeq.set(f.seq, f);
+      else byToken.set(f.token, f);
     }
-    return map;
+    return { fieldBySeq: bySeq, fieldByToken: byToken };
   }, [fields]);
 
+  // Chọn ô nhập dùng chung: mọi vị trí của nó trong văn bản cùng được tô nổi.
   // Trường money_words liên kết với ô số tiền cũng được tô nổi khi chọn ô số tiền.
   const isActiveField = (field: TemplateField): boolean =>
-    !!activeFieldId && (field.id === activeFieldId || field.linkedMoneyFieldId === activeFieldId);
+    !!activeFieldId &&
+    (field.id === activeFieldId ||
+      getRootFieldId(fields, field.id) === activeFieldId ||
+      field.linkedMoneyFieldId === activeFieldId);
+
+  /** Tách văn bản thành các đoạn chữ thường và các thẻ (kèm thuộc tính tương ứng nếu có). */
+  const splitText = (text: string): Array<{ text: string; field?: TemplateField }> => {
+    const out: Array<{ text: string; field?: TemplateField }> = [];
+    const re = createPlaceholderRegex();
+    let last = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      const token = m[2];
+      if (m.index > last) out.push({ text: text.slice(last, m.index) });
+      const field = m[1] !== undefined ? fieldBySeq.get(Number(m[1])) : undefined;
+      out.push({ text: token, field: field ?? fieldByToken.get(token) });
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) out.push({ text: text.slice(last) });
+    return out;
+  };
 
   const textHasActive = (text: string): boolean => {
     if (!activeFieldId) return false;
-    return text.split(TOKEN_SPLIT_RE).some((part) => {
-      const f = fieldByToken.get(part);
-      return !!f && isActiveField(f);
-    });
+    return splitText(text).some((part) => !!part.field && isActiveField(part.field));
   };
 
   // Khi đổi ô đang chọn: cuộn khung xem trước tới vị trí trường (có thể ở trang khác).
@@ -103,11 +122,10 @@ export function DocumentPreview({ blocks, fields, values, title, activeFieldId }
   };
 
   const renderInterpolatedText = (text: string) => {
-    const parts = text.split(TOKEN_SPLIT_RE);
-    return parts.map((part, idx) => {
-      const field = fieldByToken.get(part);
+    return splitText(text).map((piece, idx) => {
+      const field = piece.field;
       if (!field) {
-        return <Fragment key={idx}>{part}</Fragment>;
+        return <Fragment key={idx}>{piece.text}</Fragment>;
       }
       const active = isActiveField(field);
       const filled = resolved[field.id];
@@ -138,7 +156,11 @@ export function DocumentPreview({ blocks, fields, values, title, activeFieldId }
               : 'border-[#C45A38]/60 bg-[#FAF6F1] dark:bg-[#2A2521] text-[#8A7E74] dark:text-[#A59A8F]'
           }`}
         >
-          {getFieldDisplayName(field) !== field.token ? `${getFieldDisplayName(field)}` : field.token}
+          {getFieldDisplayName(field) !== field.token
+            ? getFieldDisplayName(field)
+            : field.token.length > 60
+              ? `${field.token.slice(0, 60)}…`
+              : field.token}
         </span>
       );
     });
